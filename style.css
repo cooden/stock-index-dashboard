@@ -202,7 +202,14 @@ body {
 .rank-item:hover { transform: translateX(2px); }
 .rank-no { width: 22px; height: 22px; line-height: 22px; text-align: center; background: var(--panel); border: 1px solid var(--border); border-radius: 50%; font-size: 11px; color: var(--txt-dim); margin-right: 10px; flex: none; font-variant-numeric: tabular-nums; }
 .rank-name { flex: 1; font-size: 13px; }
-.rank-pct { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.rank-yest { width: 64px; text-align: right; font-size: 12px; font-weight: 600; color: var(--txt-dim); font-variant-numeric: tabular-nums; }
+.rank-yest.yest-up { color: var(--up); }
+.rank-yest.yest-down { color: var(--down); }
+.rank-pct { width: 64px; text-align: right; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.rank-head { padding: 5px 10px; background: var(--panel-2); border: none; border-bottom: 1px solid var(--border); border-radius: 0; position: sticky; top: 0; z-index: 1; }
+.rank-head:hover { transform: none; }
+.rank-head .rank-no { background: transparent; border-color: transparent; }
+.rank-head .rank-name, .rank-head .rank-yest, .rank-head .rank-pct { font-size: 11px; font-weight: 600; color: var(--txt-dim); }
 
 /* 基金涨幅榜 */
 .fund-group { margin-bottom: 12px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }

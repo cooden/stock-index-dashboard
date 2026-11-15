@@ -244,6 +244,9 @@ const ALL_SECIDS = RANK_SECIDS + ',0.399106';
 const ALL_FIELDS = 'f2,f3,f4,f5,f6,f12,f14,f15,f16,f17,f104,f105,f106';
 
 async function fetchSnapshot() {
+  // 并行预取"昨日涨幅"(有日期缓存, 命中即秒回)
+  const yestPctPromise = fetchRankYesterdayPct();
+
   // 步骤1: 从选中的数据源获取6大指数
   let idxRaw = [];
   try {
@@ -281,10 +284,11 @@ async function fetchSnapshot() {
   }
 
   // 排名
+  const yestMap = await yestPctPromise;
   const rankIndices = RANK_DEFS.map(def => {
     const row = allData.find(d => d.f12 === def.bare);
     if (!row) return { ...def, price: null, pct: null, available: false };
-    return { code: def.code, name: row.f14 || def.name, price: num(row.f2), pct: num(row.f3), change: num(row.f4), available: num(row.f2) !== null };
+    return { code: def.code, name: row.f14 || def.name, price: num(row.f2), pct: num(row.f3), change: num(row.f4), yestPct: yestMap[def.code] ?? null, available: num(row.f2) !== null };
   });
 
   // 涨跌家数 (1.000001 沪市 + 0.399106 深市)
@@ -417,6 +421,7 @@ const FULL_SNAP_LS = 'idx_full_snap_v1';            // 完整分时快照: code 
 const YESTERDAY_FULL_LS = 'idx_yesterday_full_v1'; // 旧版单槽缓存(仅读取兼容)
 const YESTERDAY_OHLC_LS = 'idx_yesterday_ohlc_v1'; // 昨天OHLC缓存(兜底)
 const TODAY_FULL_LS = 'idx_today_full_v1';          // 今天分时快照(接口挂时兜底)
+const RANK_YEST_LS = 'rank_yesterday_pct_v1';       // 排名指数"昨日涨幅"缓存: { date, map: { code: pct } }
 
 function hexA(hex, a) {
   const m = (hex || '').replace('#', '');
@@ -538,6 +543,40 @@ async function fetchPrevDayOHLC(def) {
     } catch {}
   }
   return null;
+}
+
+// 排名指数"昨日涨幅": 腾讯日线 lmt=3 取 [D-2, D-1, D] 三根, 昨日涨幅 = (D-1收盘 - D-2收盘)/D-2收盘
+// 注意: 腾讯日线库不含中证2000(932000)/双创50(931643)两个新指数, 其余14个稳定可取; 结果按"今天日历日期"缓存
+async function fetchRankYesterdayPct() {
+  const today = localDateStr();
+  try {
+    const c = JSON.parse(localStorage.getItem(RANK_YEST_LS) || 'null');
+    if (c && c.date === today && c.map && Object.keys(c.map).length) return c.map;
+  } catch {}
+
+  const map = {};
+  await Promise.all(RANK_DEFS.map(async def => {
+    try {
+      const j = await fetchWithTimeout(
+        `https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=${def.code},day,,,3,qfq`, 8000);
+      const d = j && j.data && j.data[def.code];
+      const days = d && d.day;
+      if (Array.isArray(days) && days.length >= 3) {
+        // days 升序排列: 最后一个是最近交易日(D), 往前是 D-1、D-2
+        const prevClose = parseFloat(days[days.length - 2][2]);      // D-1 收盘
+        const prevPrevClose = parseFloat(days[days.length - 3][2]);  // D-2 收盘
+        if (Number.isFinite(prevClose) && Number.isFinite(prevPrevClose) && prevPrevClose) {
+          map[def.code] = +((prevClose - prevPrevClose) / prevPrevClose * 100).toFixed(2);
+        }
+      }
+    } catch {}
+  }));
+
+  // 拿到"几乎全部"才写缓存(容忍中证2000/双创50缺失); 明显缺失(腾讯整体抽风)则不缓存、30秒后重试
+  if (Object.keys(map).length >= RANK_DEFS.length - 2) {
+    try { localStorage.setItem(RANK_YEST_LS, JSON.stringify({ date: today, map })); } catch {}
+  }
+  return map;
 }
 
 async function fetchTrend(def) {
@@ -830,15 +869,25 @@ function renderRanking(indices) {
   const el = $('rankList');
   if (!indices || !indices.length) { return; }
   const list = indices.filter(i => i.available && i.pct !== null).slice().sort((a, b) => (b.pct || 0) - (a.pct || 0));
-  el.innerHTML = list.map((i, idx) => {
-    const dir = i.pct > 0 ? 'up' : i.pct < 0 ? 'down' : '';
-    return `
-    <div class="rank-item ${dir}">
-      <span class="rank-no">${idx + 1}</span>
-      <span class="rank-name">${i.name || ''}</span>
-      <span class="rank-pct">${i.pct > 0 ? '+' : ''}${fmt(i.pct, 2)}%</span>
-    </div>`;
-  }).join('');
+  el.innerHTML =
+    `<div class="rank-item rank-head">
+      <span class="rank-no"></span>
+      <span class="rank-name">指数</span>
+      <span class="rank-yest">昨日</span>
+      <span class="rank-pct">今日</span>
+    </div>` +
+    list.map((i, idx) => {
+      const dir = i.pct > 0 ? 'up' : i.pct < 0 ? 'down' : '';
+      const ydir = i.yestPct > 0 ? 'yest-up' : i.yestPct < 0 ? 'yest-down' : '';
+      const yestTxt = (i.yestPct === null || i.yestPct === undefined) ? '--' : `${i.yestPct > 0 ? '+' : ''}${fmt(i.yestPct, 2)}%`;
+      return `
+      <div class="rank-item ${dir}">
+        <span class="rank-no">${idx + 1}</span>
+        <span class="rank-name">${i.name || ''}</span>
+        <span class="rank-yest ${ydir}">${yestTxt}</span>
+        <span class="rank-pct">${i.pct > 0 ? '+' : ''}${fmt(i.pct, 2)}%</span>
+      </div>`;
+    }).join('');
 }
 
 function renderSnapshot(snap) {
