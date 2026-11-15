@@ -26,22 +26,22 @@ const IDX_SECIDS = '1.000001,0.399006,1.000688,100.N225,100.KS11,1.000985,100.ND
 
 // 16个A股排名指数(宽基 + 主流行业/主题)
 const RANK_DEFS = [
-  { code: 'sh000001', name: '上证指数', bare: '000001' },
-  { code: 'sh000016', name: '上证50',   bare: '000016' },
-  { code: 'sh000300', name: '沪深300', bare: '000300' },
-  { code: 'sh000510', name: '中证A500', bare: '000510' },
-  { code: 'sh000905', name: '中证500', bare: '000905' },
-  { code: 'sh000852', name: '中证1000',bare: '000852' },
-  { code: 'sh932000', name: '中证2000',bare: '932000' },
-  { code: 'sh000985', name: '中证全指', bare: '000985' },
-  { code: 'sh000688', name: '科创50',   bare: '000688' },
-  { code: 'sh931643', name: '双创50',   bare: '931643' },
-  { code: 'sz399001', name: '深证成指', bare: '399001' },
-  { code: 'sz399006', name: '创业板指', bare: '399006' },
-  { code: 'sz399303', name: '国证2000', bare: '399303' },
-  { code: 'sz399986', name: '中证银行', bare: '399986' },
-  { code: 'sz399989', name: '中证医疗', bare: '399989' },
-  { code: 'sz399997', name: '中证白酒', bare: '399997' }
+  { code: 'sh000001', name: '上证指数', bare: '000001', secid: '1.000001' },
+  { code: 'sh000016', name: '上证50',   bare: '000016', secid: '1.000016' },
+  { code: 'sh000300', name: '沪深300', bare: '000300', secid: '1.000300' },
+  { code: 'sh000510', name: '中证A500', bare: '000510', secid: '1.000510' },
+  { code: 'sh000905', name: '中证500', bare: '000905', secid: '1.000905' },
+  { code: 'sh000852', name: '中证1000',bare: '000852', secid: '1.000852' },
+  { code: 'sh932000', name: '中证2000',bare: '932000', secid: '2.932000' },
+  { code: 'sh000985', name: '中证全指', bare: '000985', secid: '1.000985' },
+  { code: 'sh000688', name: '科创50',   bare: '000688', secid: '1.000688' },
+  { code: 'sh931643', name: '双创50',   bare: '931643', secid: '2.931643' },
+  { code: 'sz399001', name: '深证成指', bare: '399001', secid: '0.399001' },
+  { code: 'sz399006', name: '创业板指', bare: '399006', secid: '0.399006' },
+  { code: 'sz399303', name: '国证2000', bare: '399303', secid: '0.399303' },
+  { code: 'sz399986', name: '中证银行', bare: '399986', secid: '0.399986' },
+  { code: 'sz399989', name: '中证医疗', bare: '399989', secid: '0.399989' },
+  { code: 'sz399997', name: '中证白酒', bare: '399997', secid: '0.399997' }
 ];
 const RANK_SECIDS = '1.000001,1.000016,1.000300,1.000510,1.000905,1.000852,2.932000,1.000985,1.000688,2.931643,0.399001,0.399006,0.399303,0.399986,0.399989,0.399997';
 
@@ -421,7 +421,7 @@ const FULL_SNAP_LS = 'idx_full_snap_v1';            // 完整分时快照: code 
 const YESTERDAY_FULL_LS = 'idx_yesterday_full_v1'; // 旧版单槽缓存(仅读取兼容)
 const YESTERDAY_OHLC_LS = 'idx_yesterday_ohlc_v1'; // 昨天OHLC缓存(兜底)
 const TODAY_FULL_LS = 'idx_today_full_v1';          // 今天分时快照(接口挂时兜底)
-const RANK_YEST_LS = 'rank_yesterday_pct_v1';       // 排名指数"昨日涨幅"缓存: { date, map: { code: pct } }
+const RANK_YEST_LS = 'rank_yesterday_pct_v2';       // 排名指数"昨日涨幅"缓存: { date, map: { code: pct } }
 
 function hexA(hex, a) {
   const m = (hex || '').replace('#', '');
@@ -545,8 +545,8 @@ async function fetchPrevDayOHLC(def) {
   return null;
 }
 
-// 排名指数"昨日涨幅": 腾讯日线 lmt=3 取 [D-2, D-1, D] 三根, 昨日涨幅 = (D-1收盘 - D-2收盘)/D-2收盘
-// 注意: 腾讯日线库不含中证2000(932000)/双创50(931643)两个新指数, 其余14个稳定可取; 结果按"今天日历日期"缓存
+// 排名指数"昨日涨幅": 东方财富日K(klt=101), 取上一完整交易日的涨跌幅(f59)
+// lmt=2: 若最后一根日期==今天(盘中实时), 取倒数第二根; 否则取最后一根(非交易日/盘后)
 async function fetchRankYesterdayPct() {
   const today = localDateStr();
   try {
@@ -558,21 +558,20 @@ async function fetchRankYesterdayPct() {
   await Promise.all(RANK_DEFS.map(async def => {
     try {
       const j = await fetchWithTimeout(
-        `https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=${def.code},day,,,3,qfq`, 8000);
-      const d = j && j.data && j.data[def.code];
-      const days = d && d.day;
-      if (Array.isArray(days) && days.length >= 3) {
-        // days 升序排列: 最后一个是最近交易日(D), 往前是 D-1、D-2
-        const prevClose = parseFloat(days[days.length - 2][2]);      // D-1 收盘
-        const prevPrevClose = parseFloat(days[days.length - 3][2]);  // D-2 收盘
-        if (Number.isFinite(prevClose) && Number.isFinite(prevPrevClose) && prevPrevClose) {
-          map[def.code] = +((prevClose - prevPrevClose) / prevPrevClose * 100).toFixed(2);
-        }
+        `https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=${def.secid}&fields1=f1&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59&klt=101&fqt=1&end=20500101&lmt=2`, 10000);
+      const klines = j && j.data && j.data.klines;
+      if (Array.isArray(klines) && klines.length) {
+        let line = klines[klines.length - 1];
+        const lastDate = line.split(',')[0];
+        // 若最后一根是今天(盘中未收盘), 取倒数第二根(昨日完整交易日)
+        if (lastDate === today && klines.length >= 2) line = klines[klines.length - 2];
+        const pct = parseFloat(line.split(',')[8]); // f59 涨跌幅
+        if (Number.isFinite(pct)) map[def.code] = pct;
       }
     } catch {}
   }));
 
-  // 拿到"几乎全部"才写缓存(容忍中证2000/双创50缺失); 明显缺失(腾讯整体抽风)则不缓存、30秒后重试
+  // 拿到几乎全部才写缓存; 明显缺失则不缓存、下次重试
   if (Object.keys(map).length >= RANK_DEFS.length - 2) {
     try { localStorage.setItem(RANK_YEST_LS, JSON.stringify({ date: today, map })); } catch {}
   }
@@ -873,8 +872,8 @@ function renderRanking(indices) {
     `<div class="rank-item rank-head">
       <span class="rank-no"></span>
       <span class="rank-name">指数</span>
-      <span class="rank-yest">昨日</span>
       <span class="rank-pct">今日</span>
+      <span class="rank-yest">昨日</span>
     </div>` +
     list.map((i, idx) => {
       const dir = i.pct > 0 ? 'up' : i.pct < 0 ? 'down' : '';
@@ -884,8 +883,8 @@ function renderRanking(indices) {
       <div class="rank-item ${dir}">
         <span class="rank-no">${idx + 1}</span>
         <span class="rank-name">${i.name || ''}</span>
-        <span class="rank-yest ${ydir}">${yestTxt}</span>
         <span class="rank-pct">${i.pct > 0 ? '+' : ''}${fmt(i.pct, 2)}%</span>
+        <span class="rank-yest ${ydir}">${yestTxt}</span>
       </div>`;
     }).join('');
 }
