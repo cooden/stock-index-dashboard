@@ -176,12 +176,12 @@ body {
 }
 @media (min-width: 1101px) {
   .rank-sidebar {
-    position: fixed; right: 18px; top: 80px; width: 270px;
+    position: fixed; right: 18px; top: 80px; width: 310px;
     max-height: calc(100vh - 100px); overflow-y: auto;
     z-index: 8; box-shadow: var(--shadow); margin: 0;
   }
   .rank-sidebar .rank-list { max-height: none; }
-  .container { padding-right: 300px; }
+  .container { padding-right: 340px; }
 }
 
 /* 今日实时成交额(无标题, 内嵌主块) */
