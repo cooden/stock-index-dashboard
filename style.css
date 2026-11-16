@@ -201,7 +201,7 @@ body {
 .rank-item { display: flex; align-items: center; padding: 8px 10px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; transition: transform .12s; }
 .rank-item:hover { transform: translateX(2px); }
 .rank-no { width: 22px; height: 22px; line-height: 22px; text-align: center; background: var(--panel); border: 1px solid var(--border); border-radius: 50%; font-size: 11px; color: var(--txt-dim); margin-right: 10px; flex: none; font-variant-numeric: tabular-nums; }
-.rank-name { flex: 1; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rank-name { flex: 1; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rank-yest { width: 64px; text-align: right; font-size: 12px; font-weight: 600; color: var(--txt-dim); font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; }
 .rank-yest.yest-up { color: var(--up); }
 .rank-yest.yest-down { color: var(--down); }
