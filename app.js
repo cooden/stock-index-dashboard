@@ -4,7 +4,25 @@ const EM_BASE = 'https://push2.eastmoney.com/api/qt/ulist.np/get';
 const REFRESH_MS = 3000;
 
 const $ = id => document.getElementById(id);
-const fmt = (n, d = 2) => (n === null || n === undefined || Number.isNaN(n)) ? '--' : Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+// 二进制显示模式: 数值(点数/涨跌额/成交额/家数)整数部分转二进制, 小数保留十进制便于阅读
+// 涨幅(百分比)走 fmtPct, 永远十进制, 不受此开关影响
+let binaryMode = false;
+function toBinStr(n, d = 2) {
+  if (n === null || n === undefined || Number.isNaN(n)) return '--';
+  const neg = n < 0;
+  const abs = Math.abs(n);
+  const intPart = Math.floor(abs);
+  const frac = abs - intPart;
+  let s = intPart.toString(2);
+  if (d > 0 && frac > 0) s += '.' + frac.toFixed(d).slice(2); // 小数部分保留十进制数字
+  return (neg ? '-' : '') + s;
+}
+const fmtPct = (n, d = 2) => (n === null || n === undefined || Number.isNaN(n)) ? '--' : Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmt = (n, d = 2) => {
+  if (n === null || n === undefined || Number.isNaN(n)) return '--';
+  if (binaryMode) return toBinStr(n, d);
+  return Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+};
 const sign = n => (n > 0 ? '+' : '');
 const cls = n => (n === null || n === 0 ? '' : n > 0 ? 'up' : 'down');
 const bgcls = n => (n === null || n === 0 ? '' : n > 0 ? 'bg-up' : 'bg-down');
@@ -389,7 +407,7 @@ function renderIndices(indices) {
         ${idx.change !== null ? `
         <div class="idx-change ${cls(idx.pct)}">
           <span class="chg-pill ${bgcls(idx.pct)}">${sign(idx.change)}${fmt(idx.change, 2)}</span>
-          <span>${sign(idx.pct)}${fmt(idx.pct, 2)}%</span>
+          <span>${sign(idx.pct)}${fmtPct(idx.pct, 2)}%</span>
         </div>` : ''}
         <div class="idx-meta">
           ${idx.prevClose !== null ? `<span>昨收 <b>${fmt(idx.prevClose,2)}</b></span>`:''}
@@ -834,8 +852,10 @@ window.addEventListener('resize', () => { clearTimeout(_resizeTimer); _resizeTim
 function fmtAmount(n) {
   if (n === null || n === undefined || Number.isNaN(n)) return '--';
   const yi = n / 1e8;
-  if (yi >= 10000) return (yi / 10000).toFixed(2) + '万亿';
-  return yi.toFixed(2) + '亿';
+  let val, unit;
+  if (yi >= 10000) { val = yi / 10000; unit = '万亿'; }
+  else { val = yi; unit = '亿'; }
+  return (binaryMode ? toBinStr(val, 2) : val.toFixed(2)) + unit;
 }
 
 function renderTurnover(to) {
@@ -860,8 +880,8 @@ function renderBreadth(b) {
   const advPct = (b.advancing / b.total * 100).toFixed(1);
   const decPct = ((b.declining + b.flat) / b.total * 100).toFixed(1);
   bar.innerHTML =
-    `<div class="bar-green" style="width:${advPct}%" title="上涨 ${b.advancing}家">${b.advancing}</div>` +
-    `<div class="bar-red" style="width:${decPct}%" title="下跌 ${b.declining}家 + 平盘 ${b.flat}家">${b.declining + b.flat}</div>`;
+    `<div class="bar-green" style="width:${advPct}%" title="上涨 ${b.advancing}家">${fmt(b.advancing, 0)}</div>` +
+    `<div class="bar-red" style="width:${decPct}%" title="下跌 ${b.declining}家 + 平盘 ${b.flat}家">${fmt(b.declining + b.flat, 0)}</div>`;
 }
 
 function renderRanking(indices) {
@@ -878,18 +898,20 @@ function renderRanking(indices) {
     list.map((i, idx) => {
       const dir = i.pct > 0 ? 'up' : i.pct < 0 ? 'down' : '';
       const ydir = i.yestPct > 0 ? 'yest-up' : i.yestPct < 0 ? 'yest-down' : '';
-      const yestTxt = (i.yestPct === null || i.yestPct === undefined) ? '--' : `${i.yestPct > 0 ? '+' : ''}${fmt(i.yestPct, 2)}%`;
+      const yestTxt = (i.yestPct === null || i.yestPct === undefined) ? '--' : `${i.yestPct > 0 ? '+' : ''}${fmtPct(i.yestPct, 2)}%`;
       return `
       <div class="rank-item ${dir}">
         <span class="rank-no">${idx + 1}</span>
         <span class="rank-name">${i.name || ''}</span>
-        <span class="rank-pct">${i.pct > 0 ? '+' : ''}${fmt(i.pct, 2)}%</span>
+        <span class="rank-pct">${i.pct > 0 ? '+' : ''}${fmtPct(i.pct, 2)}%</span>
         <span class="rank-yest ${ydir}">${yestTxt}</span>
       </div>`;
     }).join('');
 }
 
+let _lastSnap = null;
 function renderSnapshot(snap) {
+  _lastSnap = snap;
   renderIndices(snap.indices);
   renderRanking(snap.rankIndices || []);
   renderTurnover(snap.turnover);
@@ -912,6 +934,20 @@ function applyGrayMode(on) {
   let on = false;
   try { on = localStorage.getItem('grayMode') === '1'; } catch {}
   applyGrayMode(on);
+})();
+
+// ---------- 二进制模式 ----------
+function applyBinaryMode(on) {
+  binaryMode = on;
+  const btn = $('binBtn');
+  if (btn) { btn.textContent = on ? '🔢 十进制' : '🔢 二进制'; btn.classList.toggle('active', on); }
+  try { localStorage.setItem('binaryMode', on ? '1' : '0'); } catch {}
+  if (_lastSnap) renderSnapshot(_lastSnap); // 即时重绘
+}
+(function initBinary() {
+  let on = false;
+  try { on = localStorage.getItem('binaryMode') === '1'; } catch {}
+  applyBinaryMode(on);
 })();
 
 // ---------- 数据源 UI ----------
@@ -1085,6 +1121,7 @@ refreshFunds();
 
 // ---------- 事件绑定 ----------
 $('grayBtn')?.addEventListener('click', () => applyGrayMode(!document.body.classList.contains('gray-mode')));
+$('binBtn')?.addEventListener('click', () => applyBinaryMode(!binaryMode));
 $('healthBtn')?.addEventListener('click', probeAllSources);
 initBlockDrag(document.querySelector('.main-block'));
 

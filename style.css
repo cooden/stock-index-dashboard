@@ -60,6 +60,7 @@ body {
 .btn:hover { border-color: var(--blue); }
 .btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; font-weight: 600; }
 .btn.ghost { background: transparent; }
+.btn.active { border-color: var(--blue); color: var(--blue); background: rgba(59,130,246,.08); }
 .auth-area { display: flex; align-items: center; gap: 8px; }
 
 /* 数据源状态条 */
