@@ -373,18 +373,21 @@ function processTurnover(amount) {
 }
 
 // ---------- 本地缓存(刷新页面时先显示旧数据,避免空白) ----------
-const CACHE_KEY = 'snapshotCache_v1';
+// 只接受当天缓存: 跨天(昨天/前天)缓存一律丢弃, 否则会闪现过期行情
+const CACHE_KEY = 'snapshotCache_v2';
 function saveCache(snap) {
   try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), snap }));
+    localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), date: localDateStr(), snap }));
   } catch {}
 }
 function loadCache() {
   try {
+    localStorage.removeItem('snapshotCache_v1'); // 清理旧版无日期缓存
     const raw = localStorage.getItem(CACHE_KEY);
     if (!raw) return null;
     const p = JSON.parse(raw);
-    return p && p.snap ? p : null;
+    if (!p || !p.snap || p.date !== localDateStr()) return null;
+    return p;
   } catch { return null; }
 }
 
