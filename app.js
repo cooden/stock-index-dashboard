@@ -4,40 +4,64 @@ const EM_BASE = 'https://push2.eastmoney.com/api/qt/ulist.np/get';
 const REFRESH_MS = 3000;
 
 const $ = id => document.getElementById(id);
-const fmt = (n, d = 2) => (n === null || n === undefined || Number.isNaN(n)) ? '--' : Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+// 二进制显示模式: 数值(点数/涨跌额/成交额/家数)整数部分转二进制, 小数保留十进制便于阅读
+// 涨幅(百分比)走 fmtPct, 永远十进制, 不受此开关影响
+let binaryMode = false;
+function toBinStr(n, d = 2) {
+  if (n === null || n === undefined || Number.isNaN(n)) return '--';
+  const neg = n < 0;
+  const abs = Math.abs(n);
+  const intPart = Math.floor(abs);
+  const frac = abs - intPart;
+  let s = intPart.toString(2);
+  if (d > 0 && frac > 0) s += '.' + frac.toFixed(d).slice(2); // 小数部分保留十进制数字
+  return (neg ? '-' : '') + s;
+}
+const fmtPct = (n, d = 2) => (n === null || n === undefined || Number.isNaN(n)) ? '--' : Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmt = (n, d = 2) => {
+  if (n === null || n === undefined || Number.isNaN(n)) return '--';
+  if (binaryMode) return toBinStr(n, d);
+  return Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+};
 const sign = n => (n > 0 ? '+' : '');
 const cls = n => (n === null || n === 0 ? '' : n > 0 ? 'up' : 'down');
 const bgcls = n => (n === null || n === 0 ? '' : n > 0 ? 'bg-up' : 'bg-down');
 const num = v => { const n = parseFloat(v); return Number.isFinite(n) ? n : null; };
 function pad2(n) { return String(n).padStart(2, '0'); }
 
-// 6大指数(中证全指末尾)
+// 8大指数 (A股宽基 + 海外 + 黄金ETF + 纳斯达克)
 const IDX_DEFS = [
   { code: 'sh000001', name: '上证指数', region: '中国大陆', bare: '000001', market: 'CN', secid: '1.000001' },
   { code: 'sz399006', name: '创业板指', region: '中国大陆', bare: '399006', market: 'CN', secid: '0.399006' },
   { code: 'sh000688', name: '科创50',   region: '中国大陆', bare: '000688', market: 'CN', secid: '1.000688' },
   { code: 'N225',     name: '日经225',  region: '日本',     bare: 'N225',   market: 'JP', secid: '100.N225' },
   { code: 'KS11',     name: '韩国综合', region: '韩国',     bare: 'KS11',   market: 'KR', secid: '100.KS11' },
-  { code: 'sh000985', name: '中证全指', region: '中国大陆', bare: '000985', market: 'CN', secid: '1.000985' }
+  { code: 'sh000985', name: '中证全指', region: '中国大陆', bare: '000985', market: 'CN', secid: '1.000985' },
+  { code: 'NDX',      name: '纳斯达克', region: '美国',     bare: 'NDX',    market: 'US', secid: '100.NDX' },
+  { code: 'sh518880', name: '黄金ETF',  region: '中国大陆', bare: '518880', market: 'CN', secid: '1.518880' }
 ];
-const IDX_SECIDS = '1.000001,0.399006,1.000688,100.N225,100.KS11,1.000985';
+const IDX_SECIDS = '1.000001,0.399006,1.000688,100.N225,100.KS11,1.000985,100.NDX,1.518880';
 
-// 12个A股排名指数(含中证2000)
+// 16个A股排名指数(宽基 + 主流行业/主题)
 const RANK_DEFS = [
-  { code: 'sh000001', name: '上证指数', bare: '000001' },
-  { code: 'sh000016', name: '上证50',   bare: '000016' },
-  { code: 'sh000300', name: '沪深300', bare: '000300' },
-  { code: 'sh000905', name: '中证500', bare: '000905' },
-  { code: 'sh000852', name: '中证1000',bare: '000852' },
-  { code: 'sh932000', name: '中证2000',bare: '932000' },
-  { code: 'sh000985', name: '中证全指', bare: '000985' },
-  { code: 'sh000688', name: '科创50',   bare: '000688' },
-  { code: 'sh931643', name: '双创50',   bare: '931643' },
-  { code: 'sz399001', name: '深证成指', bare: '399001' },
-  { code: 'sz399006', name: '创业板指', bare: '399006' },
-  { code: 'sz399102', name: '创业板综', bare: '399102' }
+  { code: 'sh000001', name: '上证指数', bare: '000001', secid: '1.000001' },
+  { code: 'sh000016', name: '上证50',   bare: '000016', secid: '1.000016' },
+  { code: 'sh000300', name: '沪深300', bare: '000300', secid: '1.000300' },
+  { code: 'sh000510', name: '中证A500', bare: '000510', secid: '1.000510' },
+  { code: 'sh000905', name: '中证500', bare: '000905', secid: '1.000905' },
+  { code: 'sh000852', name: '中证1000',bare: '000852', secid: '1.000852' },
+  { code: 'sh932000', name: '中证2000',bare: '932000', secid: '2.932000' },
+  { code: 'sh000985', name: '中证全指', bare: '000985', secid: '1.000985' },
+  { code: 'sh000688', name: '科创50',   bare: '000688', secid: '1.000688' },
+  { code: 'sh931643', name: '双创50',   bare: '931643', secid: '2.931643' },
+  { code: 'sz399001', name: '深证成指', bare: '399001', secid: '0.399001' },
+  { code: 'sz399006', name: '创业板指', bare: '399006', secid: '0.399006' },
+  { code: 'sz399303', name: '国证2000', bare: '399303', secid: '0.399303' },
+  { code: 'sz399986', name: '中证银行', bare: '399986', secid: '0.399986' },
+  { code: 'sz399989', name: '中证医疗', bare: '399989', secid: '0.399989' },
+  { code: 'sz399997', name: '中证白酒', bare: '399997', secid: '0.399997' }
 ];
-const RANK_SECIDS = '1.000001,1.000016,1.000300,1.000905,1.000852,2.932000,1.000985,1.000688,2.931643,0.399001,0.399006,0.399102';
+const RANK_SECIDS = '1.000001,1.000016,1.000300,1.000510,1.000905,1.000852,2.932000,1.000985,1.000688,2.931643,0.399001,0.399006,0.399303,0.399986,0.399989,0.399997';
 
 // ============== 数据源注册表 ==============
 const SOURCES = [
@@ -233,10 +257,14 @@ async function fetchEMJapanKorea() {
 
 // ---------- 行情快照 ----------
 // 合并为单个东方财富请求(指数+排名+涨跌家数+成交额), 减少并发避免超时
-const ALL_SECIDS = '1.000001,0.399006,1.000688,100.N225,100.KS11,1.000985,1.000016,1.000300,1.000905,1.000852,2.932000,2.931643,0.399001,0.399102,0.399106';
+// 合并请求: 全部排名指数 + 深证综指(深市涨跌家数, 沪市用上证指数)
+const ALL_SECIDS = RANK_SECIDS + ',0.399106';
 const ALL_FIELDS = 'f2,f3,f4,f5,f6,f12,f14,f15,f16,f17,f104,f105,f106';
 
 async function fetchSnapshot() {
+  // 并行预取"昨日涨幅"(有日期缓存, 命中即秒回)
+  const yestPctPromise = fetchRankYesterdayPct();
+
   // 步骤1: 从选中的数据源获取6大指数
   let idxRaw = [];
   try {
@@ -274,10 +302,11 @@ async function fetchSnapshot() {
   }
 
   // 排名
+  const yestMap = await yestPctPromise;
   const rankIndices = RANK_DEFS.map(def => {
     const row = allData.find(d => d.f12 === def.bare);
     if (!row) return { ...def, price: null, pct: null, available: false };
-    return { code: def.code, name: row.f14 || def.name, price: num(row.f2), pct: num(row.f3), change: num(row.f4), available: num(row.f2) !== null };
+    return { code: def.code, name: row.f14 || def.name, price: num(row.f2), pct: num(row.f3), change: num(row.f4), yestPct: yestMap[def.code] ?? null, available: num(row.f2) !== null };
   });
 
   // 涨跌家数 (1.000001 沪市 + 0.399106 深市)
@@ -378,7 +407,7 @@ function renderIndices(indices) {
         ${idx.change !== null ? `
         <div class="idx-change ${cls(idx.pct)}">
           <span class="chg-pill ${bgcls(idx.pct)}">${sign(idx.change)}${fmt(idx.change, 2)}</span>
-          <span>${sign(idx.pct)}${fmt(idx.pct, 2)}%</span>
+          <span>${sign(idx.pct)}${fmtPct(idx.pct, 2)}%</span>
         </div>` : ''}
         <div class="idx-meta">
           ${idx.prevClose !== null ? `<span>昨收 <b>${fmt(idx.prevClose,2)}</b></span>`:''}
@@ -406,8 +435,11 @@ const KLINE_HOSTS = [
 ];
 const CHART_TTL = 30000;
 const trendCache = {};              // code -> { today, prev, ts }
-const YESTERDAY_FULL_LS = 'idx_yesterday_full_v1'; // 完整分时缓存
-const YESTERDAY_OHLC_LS = 'idx_yesterday_ohlc_v1'; // OHLC 缓存(兜底)
+const FULL_SNAP_LS = 'idx_full_snap_v1';            // 完整分时快照: code -> date -> 数据, 多日并存互不覆盖
+const YESTERDAY_FULL_LS = 'idx_yesterday_full_v1'; // 旧版单槽缓存(仅读取兼容)
+const YESTERDAY_OHLC_LS = 'idx_yesterday_ohlc_v1'; // 昨天OHLC缓存(兜底)
+const TODAY_FULL_LS = 'idx_today_full_v1';          // 今天分时快照(接口挂时兜底)
+const RANK_YEST_LS = 'rank_yesterday_pct_v2';       // 排名指数"昨日涨幅"缓存: { date, map: { code: pct } }
 
 function hexA(hex, a) {
   const m = (hex || '').replace('#', '');
@@ -418,15 +450,23 @@ function hexA(hex, a) {
 
 function lsGet(key) { try { return JSON.parse(localStorage.getItem(key) || '{}'); } catch { return {}; } }
 function lsSet(key, val) { try { localStorage.setItem(key, JSON.stringify(val)); } catch {} }
+// 本地日期 YYYY-MM-DD (不能用 toISOString: 北京时间 0-8 点会算成前一天)
+function localDateStr(d) {
+  d = d || new Date();
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
 
 // 各市场交易时段(北京时间, 分钟)与收盘时间 — 海外市场已换算时差
 // CN A股: 9:30-11:30 + 13:00-15:00 (240min)
 // KR 韩国: 当地9:00-15:30 = 北京 8:00-14:30 (390min 连续无午休)
 // JP 日本: 当地9:00-11:30 + 12:30-15:00 = 北京 8:00-10:30 + 11:30-14:00 (300min)
+// US 美股: 当地9:30-16:00 = 北京 22:30-05:00(冬令) 跨午夜 (390min)
 const MARKET_SESSIONS = {
   CN: { segs: [[570, 690], [780, 900]], close: 900 },  // A股
   KR: { segs: [[480, 870]],           close: 870 },  // 韩国综合
-  JP: { segs: [[480, 630], [690, 840]], close: 840 }  // 日经225
+  JP: { segs: [[480, 630], [690, 840]], close: 840 }, // 日经225
+  US: { segs: [[1350, 1440], [0, 300]], close: 300 }  // 纳斯达克 (跨午夜)
 };
 // 交易时间映射: 返回该时间在全天交易时段的 [0,1] 偏移, 非交易时段返回 null
 function tradeFrac(hhmm, market) {
@@ -476,7 +516,7 @@ async function fetchTodayTrend(def) {
 // 拉日线 OHLC: 腾讯优先(A股稳定), 海外走东方财富 kline
 // 腾讯 fqkline 格式: [[date, open, close, high, low, vol], ...]
 async function fetchPrevDayOHLC(def) {
-  const today = new Date().toISOString().substr(0, 10);
+  const today = localDateStr();
   // 1) 腾讯日线 (A股 4 个稳定可用, 海外 N225/KS11 不支持)
   if (def.market === 'CN') {
     try {
@@ -523,17 +563,73 @@ async function fetchPrevDayOHLC(def) {
   return null;
 }
 
-async function fetchTrend(def) {
-  // 1. 拉今天完整分时
-  let today = await fetchTodayTrend(def);
+// 排名指数"昨日涨幅": 东方财富日K(klt=101), 取上一完整交易日的涨跌幅(f59)
+// lmt=2: 若最后一根日期==今天(盘中实时), 取倒数第二根; 否则取最后一根(非交易日/盘后)
+async function fetchRankYesterdayPct() {
+  const today = localDateStr();
+  try {
+    const c = JSON.parse(localStorage.getItem(RANK_YEST_LS) || 'null');
+    if (c && c.date === today && c.map && Object.keys(c.map).length) return c.map;
+  } catch {}
 
-  // 2. 昨天: 优先 localStorage 缓存(日期必须早于今天), 兜底日线 OHLC
+  const map = {};
+  await Promise.all(RANK_DEFS.map(async def => {
+    try {
+      const j = await fetchWithTimeout(
+        `https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=${def.secid}&fields1=f1&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59&klt=101&fqt=1&end=20500101&lmt=2`, 10000);
+      const klines = j && j.data && j.data.klines;
+      if (Array.isArray(klines) && klines.length) {
+        let line = klines[klines.length - 1];
+        const lastDate = line.split(',')[0];
+        // 若最后一根是今天(盘中未收盘), 取倒数第二根(昨日完整交易日)
+        if (lastDate === today && klines.length >= 2) line = klines[klines.length - 2];
+        const pct = parseFloat(line.split(',')[8]); // f59 涨跌幅
+        if (Number.isFinite(pct)) map[def.code] = pct;
+      }
+    } catch {}
+  }));
+
+  // 拿到几乎全部才写缓存; 明显缺失则不缓存、下次重试
+  if (Object.keys(map).length >= RANK_DEFS.length - 2) {
+    try { localStorage.setItem(RANK_YEST_LS, JSON.stringify({ date: today, map })); } catch {}
+  }
+  return map;
+}
+
+async function fetchTrend(def) {
+  const todayStr = localDateStr();
+
+  // 1. 拉今天完整分时, 失败则从 localStorage 兜底
+  let today = await fetchTodayTrend(def);
+  if (!today) {
+    const tc = lsGet(TODAY_FULL_LS);
+    const snap = tc[def.code];
+    // 快照日期必须是今天, 且点数够
+    if (snap && snap.date === todayStr && snap.points && snap.points.length > 30) {
+      today = { date: snap.date, preClose: snap.preClose, points: snap.points, rawPrices: snap.points.map(x => x.price) };
+    }
+  } else {
+    // fetch 成功就存 localStorage 快照
+    const tc = lsGet(TODAY_FULL_LS);
+    tc[def.code] = { date: today.date, preClose: today.preClose, points: today.points, ts: Date.now() };
+    lsSet(TODAY_FULL_LS, tc);
+  }
+
+  // 2. 昨天: 取日期早于今天的完整分时快照(多日并存, 不会互相覆盖), 兜底日线 OHLC
   let prev = null;
-  const fullCache = lsGet(YESTERDAY_FULL_LS);
-  const fc = fullCache[def.code];
-  // 缓存日期必须 < 今天日期, 否则是盘中污染
-  const todayDate = today ? today.date : new Date().toISOString().substr(0, 10);
-  if (fc && fc.points && fc.points.length > 50 && fc.date < todayDate) {
+  const snaps = lsGet(FULL_SNAP_LS);
+  const byDate = snaps[def.code] || {};
+  let bestDate = '';
+  for (const dt of Object.keys(byDate)) {
+    if (dt < todayStr && dt > bestDate && byDate[dt].points && byDate[dt].points.length > 50) bestDate = dt;
+  }
+  let fc = bestDate ? byDate[bestDate] : null;
+  if (!fc) {
+    // 兼容旧版单槽缓存
+    const legacy = lsGet(YESTERDAY_FULL_LS)[def.code];
+    if (legacy && legacy.points && legacy.points.length > 50 && legacy.date < todayStr) fc = legacy;
+  }
+  if (fc) {
     prev = {
       date: fc.date,
       preClose: fc.preClose,
@@ -564,17 +660,27 @@ async function fetchTrend(def) {
     }
   }
 
-  // 3. 缓存今天数据: 必须是完整收盘(点数≥200 且当前时间≥该市场收盘) 才存
+  // 3. 收盘后按"日期"存档今天完整分时, 不覆盖更早的日期, 明天照常成为"昨天"
   const nowMins = new Date().getHours() * 60 + new Date().getMinutes();
   const closeMin = (MARKET_SESSIONS[def.market] || MARKET_SESSIONS.CN).close;
-  if (today && today.points.length >= 200 && nowMins >= closeMin) {
-    const fc = lsGet(YESTERDAY_FULL_LS);
-    fc[def.code] = { date: today.date, preClose: today.preClose, points: today.points, ts: Date.now() };
-    lsSet(YESTERDAY_FULL_LS, fc);
+  if (today && today.points.length >= 200 && nowMins >= closeMin && today.date === todayStr) {
+    const s = lsGet(FULL_SNAP_LS);
+    const map = s[def.code] || {};
+    map[today.date] = { date: today.date, preClose: today.preClose, points: today.points, ts: Date.now() };
+    const dates = Object.keys(map).sort();
+    while (dates.length > 5) delete map[dates.shift()];   // 只留最近5个交易日
+    s[def.code] = map;
+    lsSet(FULL_SNAP_LS, s);
   }
 
   if (!today && !prev) throw new Error('all fetch fail');
-  trendCache[def.code] = { today, prev, ts: Date.now() };
+  // 保留旧缓存: fetch 失败的字段沿用上一轮成功值
+  const old = trendCache[def.code];
+  trendCache[def.code] = {
+    today: today || (old && old.today) || null,
+    prev: prev || (old && old.prev) || null,
+    ts: today || prev ? Date.now() : (old && old.ts) || Date.now()
+  };
 }
 
 function drawChart(canvas, data) {
@@ -629,50 +735,44 @@ function drawChart(canvas, data) {
     ctx.beginPath(); ctx.moveTo(xOffset, yBase); ctx.lineTo(xOffset + width, yBase); ctx.stroke();
     ctx.setLineDash([]);
 
-    // 画午休分界竖虚线 (午休在时间轴上压缩为零宽度点, 用竖线标示); 无午休市场不画
-    if (breakFrac !== null) {
-      ctx.setLineDash([2, 3]);
-      ctx.strokeStyle = 'rgba(139,148,158,.35)';
-      ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(xFn(breakFrac), 0); ctx.lineTo(xFn(breakFrac), h); ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
     const last = prices[prices.length - 1];
     const color = last >= preClose ? upColor : downColor;
 
-    // 渐变填充(简化日不画)
+    // 渐变填充(简化日不画): 午休段沿底部走, 保证上下午各自填充但中间留白
     if (!isSimplified && points.length) {
       ctx.beginPath();
-      ctx.moveTo(xFn(points[0].frac), yFn(points[0].price));
+      ctx.moveTo(xFn(points[0].frac), h);
+      ctx.lineTo(xFn(points[0].frac), yFn(points[0].price));
       for (let i = 1; i < points.length; i++) {
-        // 如果 frac 跳过大 (>0.05) 说明是午休, 跳过连线
-        if (breakFrac !== null && points[i - 1].frac < breakFrac && points[i].frac >= breakFrac) {
+        // 午休 gap: 上一段收到底部, 午休段走底部, 下一段从底部升起
+        if (breakFrac !== null && points[i - 1].frac <= breakFrac && points[i].frac > breakFrac) {
           ctx.lineTo(xFn(breakFrac), yFn(points[i - 1].price));
-          ctx.moveTo(xFn(breakFrac), yFn(points[i].price));
+          ctx.lineTo(xFn(breakFrac), h);
+          ctx.lineTo(xFn(breakFrac), yFn(points[i].price));
         } else {
           ctx.lineTo(xFn(points[i].frac), yFn(points[i].price));
         }
       }
-      // 闭合到底部
-      ctx.lineTo(xFn(Math.min(points[points.length - 1].frac, 1)), h);
-      ctx.lineTo(xOffset, h);
+      ctx.lineTo(xFn(points[points.length - 1].frac), h);
       ctx.closePath();
-      const grad = ctx.createLinearGradient(0, 0, 0, h);
-      grad.addColorStop(0, hexA(color, 0.22));
-      grad.addColorStop(1, hexA(color, 0));
-      ctx.fillStyle = grad;
+      // 固定透明度纯色填充, 避免垂直渐变导致上午/下午视觉深浅不一
+      ctx.fillStyle = hexA(color, 0.18);
       ctx.fill();
     }
 
     // 价格线(简化日不处理午休断裂, 因为只有2点是线性映射)
+    // 注意: strokeStyle 必须在 beginPath 之前设置, 否则午休处的 stroke() 会沿用上一次的灰色
+    ctx.strokeStyle = color;
+    ctx.lineWidth = isSimplified ? 1 : 1.4;
+    ctx.lineJoin = 'round';
+    if (isSimplified) { ctx.setLineDash([3, 2]); }
     ctx.beginPath();
     let started = false;
     for (let i = 0; i < points.length; i++) {
       const fx = xFn(points[i].frac), fy = yFn(points[i].price);
       if (!started) { ctx.moveTo(fx, fy); started = true; }
       else {
-        if (!isSimplified && breakFrac !== null && points[i - 1].frac < breakFrac && points[i].frac >= breakFrac) {
+        if (!isSimplified && breakFrac !== null && points[i - 1].frac <= breakFrac && points[i].frac > breakFrac) {
           ctx.stroke();
           ctx.beginPath();
           ctx.moveTo(fx, fy);
@@ -681,10 +781,6 @@ function drawChart(canvas, data) {
         }
       }
     }
-    ctx.strokeStyle = color;
-    ctx.lineWidth = isSimplified ? 1 : 1.4;
-    ctx.lineJoin = 'round';
-    if (isSimplified) { ctx.setLineDash([3, 2]); }
     ctx.stroke();
     ctx.setLineDash([]);
 
@@ -756,8 +852,10 @@ window.addEventListener('resize', () => { clearTimeout(_resizeTimer); _resizeTim
 function fmtAmount(n) {
   if (n === null || n === undefined || Number.isNaN(n)) return '--';
   const yi = n / 1e8;
-  if (yi >= 10000) return (yi / 10000).toFixed(2) + '万亿';
-  return yi.toFixed(2) + '亿';
+  let val, unit;
+  if (yi >= 10000) { val = yi / 10000; unit = '万亿'; }
+  else { val = yi; unit = '亿'; }
+  return (binaryMode ? toBinStr(val, 2) : val.toFixed(2)) + unit;
 }
 
 function renderTurnover(to) {
@@ -782,26 +880,38 @@ function renderBreadth(b) {
   const advPct = (b.advancing / b.total * 100).toFixed(1);
   const decPct = ((b.declining + b.flat) / b.total * 100).toFixed(1);
   bar.innerHTML =
-    `<div class="bar-green" style="width:${advPct}%" title="上涨 ${b.advancing}家">${b.advancing}</div>` +
-    `<div class="bar-red" style="width:${decPct}%" title="下跌 ${b.declining}家 + 平盘 ${b.flat}家">${b.declining + b.flat}</div>`;
+    `<div class="bar-green" style="width:${advPct}%" title="上涨 ${b.advancing}家">${fmt(b.advancing, 0)}</div>` +
+    `<div class="bar-red" style="width:${decPct}%" title="下跌 ${b.declining}家 + 平盘 ${b.flat}家">${fmt(b.declining + b.flat, 0)}</div>`;
 }
 
 function renderRanking(indices) {
   const el = $('rankList');
   if (!indices || !indices.length) { return; }
   const list = indices.filter(i => i.available && i.pct !== null).slice().sort((a, b) => (b.pct || 0) - (a.pct || 0));
-  el.innerHTML = list.map((i, idx) => {
-    const dir = i.pct > 0 ? 'up' : i.pct < 0 ? 'down' : '';
-    return `
-    <div class="rank-item ${dir}">
-      <span class="rank-no">${idx + 1}</span>
-      <span class="rank-name">${i.name || ''}</span>
-      <span class="rank-pct">${i.pct > 0 ? '+' : ''}${fmt(i.pct, 2)}%</span>
-    </div>`;
-  }).join('');
+  el.innerHTML =
+    `<div class="rank-item rank-head">
+      <span class="rank-no"></span>
+      <span class="rank-name">指数</span>
+      <span class="rank-pct">今日</span>
+      <span class="rank-yest">昨日</span>
+    </div>` +
+    list.map((i, idx) => {
+      const dir = i.pct > 0 ? 'up' : i.pct < 0 ? 'down' : '';
+      const ydir = i.yestPct > 0 ? 'yest-up' : i.yestPct < 0 ? 'yest-down' : '';
+      const yestTxt = (i.yestPct === null || i.yestPct === undefined) ? '--' : `${i.yestPct > 0 ? '+' : ''}${fmtPct(i.yestPct, 2)}%`;
+      return `
+      <div class="rank-item ${dir}">
+        <span class="rank-no">${idx + 1}</span>
+        <span class="rank-name">${i.name || ''}</span>
+        <span class="rank-pct">${i.pct > 0 ? '+' : ''}${fmtPct(i.pct, 2)}%</span>
+        <span class="rank-yest ${ydir}">${yestTxt}</span>
+      </div>`;
+    }).join('');
 }
 
+let _lastSnap = null;
 function renderSnapshot(snap) {
+  _lastSnap = snap;
   renderIndices(snap.indices);
   renderRanking(snap.rankIndices || []);
   renderTurnover(snap.turnover);
@@ -824,6 +934,20 @@ function applyGrayMode(on) {
   let on = false;
   try { on = localStorage.getItem('grayMode') === '1'; } catch {}
   applyGrayMode(on);
+})();
+
+// ---------- 二进制模式 ----------
+function applyBinaryMode(on) {
+  binaryMode = on;
+  const btn = $('binBtn');
+  if (btn) { btn.textContent = on ? '🔢 十进制' : '🔢 二进制'; btn.classList.toggle('active', on); }
+  try { localStorage.setItem('binaryMode', on ? '1' : '0'); } catch {}
+  if (_lastSnap) renderSnapshot(_lastSnap); // 即时重绘
+}
+(function initBinary() {
+  let on = false;
+  try { on = localStorage.getItem('binaryMode') === '1'; } catch {}
+  applyBinaryMode(on);
 })();
 
 // ---------- 数据源 UI ----------
@@ -997,4 +1121,59 @@ refreshFunds();
 
 // ---------- 事件绑定 ----------
 $('grayBtn')?.addEventListener('click', () => applyGrayMode(!document.body.classList.contains('gray-mode')));
+$('binBtn')?.addEventListener('click', () => applyBinaryMode(!binaryMode));
 $('healthBtn')?.addEventListener('click', probeAllSources);
+initBlockDrag(document.querySelector('.main-block'));
+
+// 宽屏下整个"实时指数"大卡片左右拖动 (默认居中; 位置记忆; 双击复位居中)
+function initBlockDrag(el) {
+  if (!el) return;
+  const KEY = 'idx_block_offset_x';
+  let off = parseFloat(localStorage.getItem(KEY) || '0') || 0;
+  let down = false, startX = 0, startOff = 0;
+
+  const apply = () => { el.style.transform = off ? `translateX(${off.toFixed(1)}px)` : ''; };
+
+  // 以"未偏移"时块的左右边界计算可用余量, 右侧还要避开固定侧边栏
+  const limits = () => {
+    const r = el.getBoundingClientRect();
+    const leftAtRest = r.left - off, rightAtRest = r.right - off;
+    let rightRoom = window.innerWidth - 12 - rightAtRest;
+    const side = document.querySelector('.rank-sidebar');
+    if (side && getComputedStyle(side).position === 'fixed') {
+      rightRoom = Math.min(rightRoom, side.getBoundingClientRect().left - 12 - rightAtRest);
+    }
+    return { min: -(leftAtRest - 12), max: Math.max(0, rightRoom) };
+  };
+  const clamp = () => {
+    const { min, max } = limits();
+    off = Math.min(max, Math.max(min, off));
+  };
+
+  apply();          // 先套用记忆位置, 下面读到的 rect 才含当前偏移
+  clamp(); apply();
+
+  el.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const { min, max } = limits();
+    if (max <= 1 && min >= -1) return;      // 屏幕不够宽, 没有可移动余量
+    down = true; startX = e.clientX; startOff = off;
+    el.classList.add('dragging');
+    el.setPointerCapture?.(e.pointerId);
+  });
+  el.addEventListener('pointermove', e => {
+    if (!down) return;
+    off = startOff + (e.clientX - startX);
+    clamp(); apply();
+  });
+  const stop = () => {
+    if (!down) return;
+    down = false;
+    el.classList.remove('dragging');
+    localStorage.setItem(KEY, String(off));
+  };
+  el.addEventListener('pointerup', stop);
+  el.addEventListener('pointercancel', stop);
+  el.addEventListener('dblclick', () => { off = 0; apply(); localStorage.setItem(KEY, '0'); });
+  window.addEventListener('resize', () => { clamp(); apply(); });
+}
