@@ -713,6 +713,15 @@ function drawChart(canvas, data) {
   const mTot = mcfg.segs.reduce((s, [a, b]) => s + (b - a), 0);
   const breakFrac = mcfg.segs.length > 1 ? (mcfg.segs[0][1] - mcfg.segs[0][0]) / mTot : null;
 
+  // 左右两半共用同一 y 轴范围: 昨日收盘(左半末端)与今日开盘(右半起点)处于同一水平高度, 中间无跳变
+  const rangeVals = [];
+  [left, right].forEach(s => { if (s) rangeVals.push(s.preClose, ...s.points.map(p => p.price)); });
+  let gMin = Math.min(...rangeVals);
+  let gMax = Math.max(...rangeVals);
+  const gPad = (gMax - gMin) * 0.15 || Math.abs(gMin || 1) * 0.002;
+  gMin -= gPad; gMax += gPad;
+  const yFn = p => h - ((p - gMin) / (gMax - gMin)) * h;
+
   const drawSide = (side, xOffset, width, label) => {
     if (!side) {
       ctx.fillStyle = 'rgba(139,148,158,.5)';
@@ -723,12 +732,11 @@ function drawChart(canvas, data) {
     }
     const { preClose, points, isSimplified } = side;
     const prices = points.map(p => p.price);
-    let min = Math.min(preClose, ...prices);
-    let max = Math.max(preClose, ...prices);
-    const pad = (max - min) * 0.15 || Math.abs(preClose) * 0.002;
-    min -= pad; max += pad;
-    const yFn = p => h - ((p - min) / (max - min)) * h;
     const xFn = frac => xOffset + frac * width;
+    // 今日半区首点锚定到昨收: 使"昨收(左半末端)"与"今开(右半起点)"处于同一高度, 中间竖线处无断层
+    const drawPoints = (side === right && Number.isFinite(preClose) && points.length)
+      ? points.map((p, i) => (i === 0 ? { frac: p.frac, price: preClose } : p))
+      : points;
 
     // 画 preClose 基准线
     const yBase = yFn(preClose);
@@ -742,21 +750,21 @@ function drawChart(canvas, data) {
     const color = last >= preClose ? upColor : downColor;
 
     // 渐变填充(简化日不画): 午休段沿底部走, 保证上下午各自填充但中间留白
-    if (!isSimplified && points.length) {
+    if (!isSimplified && drawPoints.length) {
       ctx.beginPath();
-      ctx.moveTo(xFn(points[0].frac), h);
-      ctx.lineTo(xFn(points[0].frac), yFn(points[0].price));
-      for (let i = 1; i < points.length; i++) {
+      ctx.moveTo(xFn(drawPoints[0].frac), h);
+      ctx.lineTo(xFn(drawPoints[0].frac), yFn(drawPoints[0].price));
+      for (let i = 1; i < drawPoints.length; i++) {
         // 午休 gap: 上一段收到底部, 午休段走底部, 下一段从底部升起
-        if (breakFrac !== null && points[i - 1].frac <= breakFrac && points[i].frac > breakFrac) {
-          ctx.lineTo(xFn(breakFrac), yFn(points[i - 1].price));
+        if (breakFrac !== null && drawPoints[i - 1].frac <= breakFrac && drawPoints[i].frac > breakFrac) {
+          ctx.lineTo(xFn(breakFrac), yFn(drawPoints[i - 1].price));
           ctx.lineTo(xFn(breakFrac), h);
-          ctx.lineTo(xFn(breakFrac), yFn(points[i].price));
+          ctx.lineTo(xFn(breakFrac), yFn(drawPoints[i].price));
         } else {
-          ctx.lineTo(xFn(points[i].frac), yFn(points[i].price));
+          ctx.lineTo(xFn(drawPoints[i].frac), yFn(drawPoints[i].price));
         }
       }
-      ctx.lineTo(xFn(points[points.length - 1].frac), h);
+      ctx.lineTo(xFn(drawPoints[drawPoints.length - 1].frac), h);
       ctx.closePath();
       // 固定透明度纯色填充, 避免垂直渐变导致上午/下午视觉深浅不一
       ctx.fillStyle = hexA(color, 0.18);
@@ -771,11 +779,11 @@ function drawChart(canvas, data) {
     if (isSimplified) { ctx.setLineDash([3, 2]); }
     ctx.beginPath();
     let started = false;
-    for (let i = 0; i < points.length; i++) {
-      const fx = xFn(points[i].frac), fy = yFn(points[i].price);
+    for (let i = 0; i < drawPoints.length; i++) {
+      const fx = xFn(drawPoints[i].frac), fy = yFn(drawPoints[i].price);
       if (!started) { ctx.moveTo(fx, fy); started = true; }
       else {
-        if (!isSimplified && breakFrac !== null && points[i - 1].frac <= breakFrac && points[i].frac > breakFrac) {
+        if (!isSimplified && breakFrac !== null && drawPoints[i - 1].frac <= breakFrac && drawPoints[i].frac > breakFrac) {
           ctx.stroke();
           ctx.beginPath();
           ctx.moveTo(fx, fy);
@@ -789,15 +797,15 @@ function drawChart(canvas, data) {
 
     // 数据点
     if (isSimplified) {
-      points.forEach(pt => {
+      drawPoints.forEach(pt => {
         ctx.beginPath();
         ctx.arc(xFn(pt.frac), yFn(pt.price), 2, 0, Math.PI * 2);
         ctx.fillStyle = color;
         ctx.fill();
       });
-    } else if (points.length) {
+    } else if (drawPoints.length) {
       ctx.beginPath();
-      ctx.arc(xFn(points[points.length - 1].frac), yFn(last), 2.2, 0, Math.PI * 2);
+      ctx.arc(xFn(drawPoints[drawPoints.length - 1].frac), yFn(last), 2.2, 0, Math.PI * 2);
       ctx.fillStyle = color;
       ctx.fill();
     }
