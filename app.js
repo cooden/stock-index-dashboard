@@ -485,31 +485,46 @@ function tradeFrac(hhmm, market) {
   return null;
 }
 
-// 从 trends2 拉当天完整分时, 存 {frac, price} 时间偏移
+// 从 trends2 拉最近两场分时: 返回今天一场 + 上一场(昨日)完整曲线
+// 用 ndays=2 的好处: 海外市场(美股跨午夜)也能从同一接口拿到"昨天", 不依赖东财日线兜底
 async function fetchTodayTrend(def) {
-  const q = `secid=${def.secid}&fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f53&iscr=0&ndays=1&_t=${Date.now()}`;
+  const q = `secid=${def.secid}&fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f53&iscr=0&ndays=2&_t=${Date.now()}`;
   for (const host of TREND_HOSTS) {
     try {
       const j = await fetchWithTimeout(`${host}?${q}`, 12000);
       const d = j && j.data;
       if (d && d.trends && d.trends.length) {
-        const pts = [];
+        // 按"交易场次"分组: frac 回落即视为新的一场。
+        // 不能用时间戳的日期字段分组 — 美股一场从北京 22:30 跨到次日 05:00, 日期会断成两截
+        const sessions = [];
+        let cur = null, prevFrac = 1;
         for (const line of d.trends) {
           const [ts, price] = line.split(',');
           const p = parseFloat(price);
           if (!Number.isFinite(p)) continue;
-          const hhmm = ts.substr(11, 5);
-          const frac = tradeFrac(hhmm, def.market);
-          if (frac !== null) pts.push({ frac, price: p });
+          const frac = tradeFrac(ts.substr(11, 5), def.market);
+          if (frac === null) continue;
+          if (!cur || frac < prevFrac) { cur = { date: ts.substr(0, 10), points: [] }; sessions.push(cur); }
+          cur.points.push({ frac, price: p });
+          prevFrac = frac;
         }
-        if (pts.length) {
-          return {
-            date: d.trends[0].substr(0, 10),
-            preClose: num(d.preClose) ?? pts[0].price,
-            points: pts,          // [{frac, price}]
-            rawPrices: pts.map(x => x.price) // 方便取最后一个
-          };
-        }
+        const last = sessions[sessions.length - 1];
+        if (!last || !last.points.length) continue;
+        const prevS = sessions.length >= 2 ? sessions[sessions.length - 2] : null;
+        return {
+          date: last.date,
+          preClose: num(d.preClose) ?? last.points[0].price,
+          points: last.points,
+          rawPrices: last.points.map(x => x.price),
+          // 上一场完整曲线(昨日); 该场自身没有 preClose, 用其开盘价作基准
+          prev: (prevS && prevS.points.length > 50) ? {
+            date: prevS.date,
+            preClose: prevS.points[0].price,
+            points: prevS.points,
+            rawPrices: prevS.points.map(x => x.price),
+            isSimplified: false
+          } : null
+        };
       }
     } catch {}
   }
@@ -518,8 +533,9 @@ async function fetchTodayTrend(def) {
 
 // 拉日线 OHLC: 腾讯优先(A股稳定), 海外走东方财富 kline
 // 腾讯 fqkline 格式: [[date, open, close, high, low, vol], ...]
-async function fetchPrevDayOHLC(def) {
-  const today = localDateStr();
+async function fetchPrevDayOHLC(def, baseDate) {
+  // baseDate: 基准交易日, 取自行情数据自身的日期(美股跨午夜/时差, 与北京日期不同口径)
+  const base = baseDate || localDateStr();
   // 1) 腾讯日线 (A股 4 个稳定可用, 海外 N225/KS11 不支持)
   if (def.market === 'CN') {
     try {
@@ -528,16 +544,17 @@ async function fetchPrevDayOHLC(def) {
       const node = d && d[def.code];
       const days = node && node.day;
       if (Array.isArray(days) && days.length) {
-        // 取最后一根非今天的
+        // 取最后一根日期早于基准交易日的
         let row = null;
         for (let i = days.length - 1; i >= 0; i--) {
-          if (days[i][0] && !days[i][0].startsWith(today)) { row = days[i]; break; }
+          if (days[i][0] && days[i][0] < base) { row = days[i]; break; }
         }
-        if (!row) row = days[days.length - 1];
-        const open = parseFloat(row[1]), close = parseFloat(row[2]);
-        const high = parseFloat(row[3]), low = parseFloat(row[4]);
-        if ([open, close, high, low].every(v => Number.isFinite(v))) {
-          return { date: row[0], open, close, high, low };
+        if (row) {
+          const open = parseFloat(row[1]), close = parseFloat(row[2]);
+          const high = parseFloat(row[3]), low = parseFloat(row[4]);
+          if ([open, close, high, low].every(v => Number.isFinite(v))) {
+            return { date: row[0], open, close, high, low };
+          }
         }
       }
     } catch {}
@@ -545,15 +562,15 @@ async function fetchPrevDayOHLC(def) {
   // 2) 东方财富 kline (海外唯一选择, 偶尔被封)
   for (const host of KLINE_HOSTS) {
     try {
-      const q = `secid=${def.secid}&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58&klt=101&fqt=0&lmt=3`;
+      const q = `secid=${def.secid}&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58&klt=101&fqt=0&lmt=5`;
       const j = await fetchWithTimeout(`${host}?${q}`, 8000);
       const d = j && j.data;
       if (d && d.klines && d.klines.length >= 1) {
         let prevLine = null;
         for (let i = d.klines.length - 1; i >= 0; i--) {
-          if (!d.klines[i].startsWith(today)) { prevLine = d.klines[i]; break; }
+          if (d.klines[i].split(',')[0] < base) { prevLine = d.klines[i]; break; }
         }
-        if (!prevLine) prevLine = d.klines[0];
+        if (!prevLine) continue;
         const parts = prevLine.split(',');
         return {
           date: parts[0].substr(0, 10),
@@ -607,32 +624,38 @@ async function fetchTrend(def) {
   if (!today) {
     const tc = lsGet(TODAY_FULL_LS);
     const snap = tc[def.code];
-    // 快照日期必须是今天, 且点数够
-    if (snap && snap.date === todayStr && snap.points && snap.points.length > 30) {
+    // 快照必须是"今天抓取的"(at), 点数够; 海外市场交易日日期与北京日期不同口径, 不能拿 date 比北京日期
+    if (snap && snap.at === todayStr && snap.points && snap.points.length > 30) {
       today = { date: snap.date, preClose: snap.preClose, points: snap.points, rawPrices: snap.points.map(x => x.price) };
     }
   } else {
-    // fetch 成功就存 localStorage 快照
+    // fetch 成功就存 localStorage 快照(记录抓取日 at, 用于下次兜底判断)
     const tc = lsGet(TODAY_FULL_LS);
-    tc[def.code] = { date: today.date, preClose: today.preClose, points: today.points, ts: Date.now() };
+    tc[def.code] = { date: today.date, at: todayStr, preClose: today.preClose, points: today.points, ts: Date.now() };
     lsSet(TODAY_FULL_LS, tc);
   }
 
-  // 2. 昨天: 取日期早于今天的完整分时快照(多日并存, 不会互相覆盖), 兜底日线 OHLC
+  // 基准交易日: 以数据自身日期为准(美股跨午夜, 其交易日日期与北京日期不同)
+  const baseDate = (today && today.date) ? today.date : todayStr;
+
+  // 2. 昨天: 优先用分时接口带回的上一场曲线, 其次按日期取历史快照, 最后兜底日线 OHLC
   let prev = null;
+  if (today && today.prev && today.prev.points && today.prev.points.length > 50) {
+    prev = today.prev;
+  }
   const snaps = lsGet(FULL_SNAP_LS);
   const byDate = snaps[def.code] || {};
   let bestDate = '';
   for (const dt of Object.keys(byDate)) {
-    if (dt < todayStr && dt > bestDate && byDate[dt].points && byDate[dt].points.length > 50) bestDate = dt;
+    if (dt < baseDate && dt > bestDate && byDate[dt].points && byDate[dt].points.length > 50) bestDate = dt;
   }
   let fc = bestDate ? byDate[bestDate] : null;
   if (!fc) {
     // 兼容旧版单槽缓存
     const legacy = lsGet(YESTERDAY_FULL_LS)[def.code];
-    if (legacy && legacy.points && legacy.points.length > 50 && legacy.date < todayStr) fc = legacy;
+    if (legacy && legacy.points && legacy.points.length > 50 && legacy.date < baseDate) fc = legacy;
   }
-  if (fc) {
+  if (!prev && fc) {
     prev = {
       date: fc.date,
       preClose: fc.preClose,
@@ -640,11 +663,12 @@ async function fetchTrend(def) {
       rawPrices: fc.points.map(x => x.price),
       isSimplified: false
     };
-  } else {
-    let ohlc = await fetchPrevDayOHLC(def);
+  } else if (!prev) {
+    let ohlc = await fetchPrevDayOHLC(def, baseDate);
     if (!ohlc || !Number.isFinite(ohlc.open)) {
-      const ohlcCache = lsGet(YESTERDAY_OHLC_LS);
-      ohlc = ohlcCache[def.code] || null;
+      // 缓存兜底也要判日期: 只接受早于基准交易日的, 避免把同一天/过期数据当"昨天"
+      const c = lsGet(YESTERDAY_OHLC_LS)[def.code] || null;
+      ohlc = (c && c.date && c.date < baseDate) ? c : null;
     }
     if (ohlc && Number.isFinite(ohlc.open)) {
       prev = {
@@ -663,10 +687,12 @@ async function fetchTrend(def) {
     }
   }
 
-  // 3. 收盘后按"日期"存档今天完整分时, 不覆盖更早的日期, 明天照常成为"昨天"
-  const nowMins = new Date().getHours() * 60 + new Date().getMinutes();
-  const closeMin = (MARKET_SESSIONS[def.market] || MARKET_SESSIONS.CN).close;
-  if (today && today.points.length >= 200 && nowMins >= closeMin && today.date === todayStr) {
+  // 3. 该市场当日已收盘(当前不在交易时段)时, 按数据自身日期归档今天完整分时
+  //    美股跨午夜: 若正处盘中则不归档, 避免把半截数据存成完整一天
+  const now = new Date();
+  const nowHHMM = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+  const inSession = tradeFrac(nowHHMM, def.market) !== null;
+  if (today && today.points.length >= 200 && !inSession) {
     const s = lsGet(FULL_SNAP_LS);
     const map = s[def.code] || {};
     map[today.date] = { date: today.date, preClose: today.preClose, points: today.points, ts: Date.now() };
