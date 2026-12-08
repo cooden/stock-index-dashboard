@@ -426,10 +426,12 @@ function renderIndices(indices) {
 }
 
 // ---------- 6大指数分时图 ----------
+// 注意: 82.push2 / push2 会忽略 ndays=2 只返回当天一场, 所以把支持多日的 push2his 放最前;
+// fetchTodayTrend 里还会继续尝试后续 host 直到拿到"上一场"
 const TREND_HOSTS = [
+  'https://push2his.eastmoney.com/api/qt/stock/trends2/get',
   'https://82.push2.eastmoney.com/api/qt/stock/trends2/get',
-  'https://push2.eastmoney.com/api/qt/stock/trends2/get',
-  'https://push2his.eastmoney.com/api/qt/stock/trends2/get'
+  'https://push2.eastmoney.com/api/qt/stock/trends2/get'
 ];
 const KLINE_HOSTS = [
   'https://82.push2.eastmoney.com/api/qt/stock/kline/get',
@@ -489,6 +491,7 @@ function tradeFrac(hhmm, market) {
 // 用 ndays=2 的好处: 海外市场(美股跨午夜)也能从同一接口拿到"昨天", 不依赖东财日线兜底
 async function fetchTodayTrend(def) {
   const q = `secid=${def.secid}&fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f53&iscr=0&ndays=2&_t=${Date.now()}`;
+  let fallback = null;   // 只有今天一场的降级结果(某些 host 忽略 ndays)
   for (const host of TREND_HOSTS) {
     try {
       const j = await fetchWithTimeout(`${host}?${q}`, 12000);
@@ -511,7 +514,7 @@ async function fetchTodayTrend(def) {
         const last = sessions[sessions.length - 1];
         if (!last || !last.points.length) continue;
         const prevS = sessions.length >= 2 ? sessions[sessions.length - 2] : null;
-        return {
+        const res = {
           date: last.date,
           preClose: num(d.preClose) ?? last.points[0].price,
           points: last.points,
@@ -525,10 +528,12 @@ async function fetchTodayTrend(def) {
             isSimplified: false
           } : null
         };
+        if (res.prev) return res;                 // 拿到"上一场"才收工
+        if (!fallback) fallback = res;            // 只有今天: 先记下, 继续试后面的 host
       }
     } catch {}
   }
-  return null;
+  return fallback;
 }
 
 // 拉日线 OHLC: 腾讯优先(A股稳定), 海外走东方财富 kline
@@ -596,14 +601,15 @@ async function fetchRankYesterdayPct() {
   await Promise.all(RANK_DEFS.map(async def => {
     try {
       const j = await fetchWithTimeout(
-        `https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=${def.secid}&fields1=f1&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59&klt=101&fqt=1&end=20500101&lmt=2`, 10000);
+        `https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=${def.secid}&fields1=f1&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59&klt=101&fqt=1&end=20500101&lmt=5`, 10000);
       const klines = j && j.data && j.data.klines;
       if (Array.isArray(klines) && klines.length) {
-        let line = klines[klines.length - 1];
-        const lastDate = line.split(',')[0];
-        // 若最后一根是今天(盘中未收盘), 取倒数第二根(昨日完整交易日)
-        if (lastDate === today && klines.length >= 2) line = klines[klines.length - 2];
-        const pct = parseFloat(line.split(',')[8]); // f59 涨跌幅
+        // 取最后一根日期 < 今天的K线(昨日完整交易日), 不依赖"最后一根是不是今天"
+        let line = null;
+        for (let i = klines.length - 1; i >= 0; i--) {
+          if (klines[i].split(',')[0] < today) { line = klines[i]; break; }
+        }
+        const pct = line ? parseFloat(line.split(',')[8]) : NaN; // f59 涨跌幅
         if (Number.isFinite(pct)) map[def.code] = pct;
       }
     } catch {}
@@ -666,9 +672,9 @@ async function fetchTrend(def) {
   } else if (!prev) {
     let ohlc = await fetchPrevDayOHLC(def, baseDate);
     if (!ohlc || !Number.isFinite(ohlc.open)) {
-      // 缓存兜底也要判日期: 只接受早于基准交易日的, 避免把同一天/过期数据当"昨天"
+      // 缓存兜底必须"今天抓到过"且日期早于基准交易日, 否则宁可没有, 也不显示几天前的旧行情
       const c = lsGet(YESTERDAY_OHLC_LS)[def.code] || null;
-      ohlc = (c && c.date && c.date < baseDate) ? c : null;
+      ohlc = (c && c.date && c.date < baseDate && c.at === todayStr) ? c : null;
     }
     if (ohlc && Number.isFinite(ohlc.open)) {
       prev = {
@@ -682,7 +688,7 @@ async function fetchTrend(def) {
         isSimplified: true
       };
       const ohlcCache = lsGet(YESTERDAY_OHLC_LS);
-      ohlcCache[def.code] = ohlc;
+      ohlcCache[def.code] = { date: ohlc.date, open: ohlc.open, close: ohlc.close, high: ohlc.high, low: ohlc.low, at: todayStr };
       lsSet(YESTERDAY_OHLC_LS, ohlcCache);
     }
   }
